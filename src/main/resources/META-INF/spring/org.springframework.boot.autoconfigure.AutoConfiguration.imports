@@ -1,1 +1,1 @@
-io.iggdrasil.mtm.config.injection.MultiTenancyAutoConfiguration
+com.gcsoftware.mtm.config.injection.MultiTenancyAutoConfiguration
