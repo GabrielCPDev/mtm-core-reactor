@@ -7,8 +7,8 @@ plugins {
     id("maven-publish")
 }
 
-group = "io.iggdrasil"
-version = "1.1.0"
+group = "com.gcsoftware.mtm"
+version = "2.0.0"
 description = "Multi-tenancy Manager Reactor Core"
 
 java {
@@ -22,8 +22,12 @@ java {
 dependencies {
     // Spring Boot Starters
     implementation("org.springframework.boot:spring-boot-starter-webflux")
-    implementation("org.springframework.boot:spring-boot-starter-data-r2dbc")
-    implementation("org.springframework.boot:spring-boot-starter-data-mongodb-reactive")
+    // Bancos: a aplicação traz o starter e o driver do banco que usa. Se viessem com a lib,
+    // uma aplicação Mongo subiria o R2DBC do Boot (e falharia sem URL), e vice-versa.
+    compileOnly("org.springframework.boot:spring-boot-starter-data-r2dbc")
+    compileOnly("org.springframework.boot:spring-boot-starter-data-mongodb-reactive")
+    testImplementation("org.springframework.boot:spring-boot-starter-data-r2dbc")
+    testImplementation("org.springframework.boot:spring-boot-starter-data-mongodb-reactive")
 
     // Annotation Processor
     kapt("org.springframework.boot:spring-boot-configuration-processor")
@@ -37,12 +41,13 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactor")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactive")
 
-    // Database Drivers & SPI
-    implementation("io.r2dbc:r2dbc-spi")
-    implementation("io.r2dbc:r2dbc-pool")
-    implementation("org.postgresql:r2dbc-postgresql")
-    implementation("io.asyncer:r2dbc-mysql")
-    implementation("org.mongodb:mongodb-driver-reactivestreams")
+    // Database Drivers & SPI (idem: vêm da aplicação)
+    compileOnly("io.r2dbc:r2dbc-spi")
+    compileOnly("io.r2dbc:r2dbc-pool")
+    compileOnly("org.mongodb:mongodb-driver-reactivestreams")
+    testImplementation("io.r2dbc:r2dbc-pool")
+    testRuntimeOnly("org.postgresql:r2dbc-postgresql")
+    testRuntimeOnly("io.asyncer:r2dbc-mysql")
 
     // JSON & HTTP Client
     implementation("tools.jackson.module:jackson-module-kotlin")
@@ -79,10 +84,18 @@ tasks.withType<Test> {
     useJUnitPlatform()
 }
 
+// É uma biblioteca: o jar publicado é o jar comum, sem classificador. O plugin do Spring Boot
+// trocaria o jar por um executável e publicaria o comum como "-plain".
+tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") { enabled = false }
+tasks.named<Jar>("jar") {
+    enabled = true
+    archiveClassifier.set("")
+}
+
 publishing {
     publications {
         create<MavenPublication>("gpr") {
-            groupId = "io.igdrasil.mtm"
+            groupId = "com.gcsoftware.mtm"
             artifactId = "mtm-core-reactor"
             version = project.version.toString()
 
