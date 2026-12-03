@@ -27,13 +27,25 @@ Para utilizar esta biblioteca, seu projeto deve atender aos seguintes requisitos
 
 ## 📦 Instalação
 
+> **Migrando da 1.x:** a 2.0.0 troca o pacote e a coordenada de `io.iggdrasil`/`io.igdrasil` para `com.gcsoftware`.
+> Dependência: `com.gcsoftware.mtm:mtm-core-reactor:2.0.0`. Imports: `io.iggdrasil.mtm.*` → `com.gcsoftware.mtm.*` (ex.: `TenantContext`). As propriedades `mtm.*` não mudam, e a aplicação passa a declarar o starter do próprio banco (abaixo).
+
 Adicione a dependência ao seu `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-    implementation("io.igdrasil.mtm:mtm-core-reactor:1.1.0")
+    implementation("com.gcsoftware.mtm:mtm-core-reactor:2.0.0")
+
+    // A partir da 2.0.0 a lib NÃO traz banco: adicione o do seu projeto.
+    // R2DBC (POSTGRES/MYSQL):
+    implementation("org.springframework.boot:spring-boot-starter-data-r2dbc")
+    runtimeOnly("org.postgresql:r2dbc-postgresql") // ou io.asyncer:r2dbc-mysql
+    // ou Mongo (MONGO):
+    // implementation("org.springframework.boot:spring-boot-starter-data-mongodb-reactive")
 }
 ```
+
+Assim uma aplicação Mongo não sobe o R2DBC do Spring Boot, e vice-versa: não é mais preciso o `spring.autoconfigure.exclude` que a 1.1.0 exigia.
 
 Certifique-se de que seu projeto está configurado para usar os repositórios corretos (ex: GitHub Packages ou Maven Central, conforme a distribuição).
 
@@ -52,8 +64,13 @@ mtm:
     username: meu_usuario
     password: minha_senha
     database: base_db # Nome base para os bancos (ex: base_db-tenant1)
-    max-pool-size: 10
-  
+    max-pool-size: 10        # Mongo: o client único. R2DBC: o pool do banco global
+    # Só R2DBC (opcionais, com estes padrões):
+    tenant-max-pool-size: 5  # conexões por tenant
+    max-tenant-pools: 20     # tenants com pool aberto ao mesmo tempo
+    idle-timeout: 30m        # pool de tenant sem uso é fechado
+    cleanup-interval: 1m     # de quanto em quanto tempo a lib procura pool ocioso
+
   repositories:
     # Repositórios que SEMPRE acessam o banco global, com ou sem tenant no contexto
     main:
@@ -71,7 +88,24 @@ mtm:
 *   `mtm.repositories.main`: pacotes de repositórios que SEMPRE usam o banco global, mesmo com tenant no contexto.
 *   `mtm.repositories.tenant`: pacotes de repositórios que usam o banco do tenant do contexto (`<database>-<tenant>`); sem tenant, o global.
 *   `mtm.repositories.*`: Lista de pacotes onde o Spring Data deve procurar por interfaces de repositório. É **crucial** separar seus repositórios nesses pacotes para que a injeção de dependência funcione corretamente com o contexto certo.
-*   **Modo `MONGO`**: a lib traz o starter do R2DBC; exclua `R2dbcAutoConfiguration`, `R2dbcTransactionManagerAutoConfiguration`, `DataR2dbcAutoConfiguration` e `DataR2dbcRepositoriesAutoConfiguration` em `spring.autoconfigure.exclude`, senão o Spring Boot tenta criar uma conexão R2DBC sem URL e a aplicação não sobe.
+*   **Tenant id**: só letras, números, `-` e `_`, e `<database>-<tenant>` com até 63 caracteres. Outro valor falha com `InvalidTenantException` e nunca vira banco nem pool.
+
+### Conexões
+
+*   **Mongo**: um único client atende todos os tenants; só o banco muda. O total de conexões é `max-pool-size`, não importa quantos tenants existam.
+*   **R2DBC**: a conexão do Postgres é presa a um banco, então cada tenant ativo tem um pool. O teto de conexões no banco é `max-pool-size + max-tenant-pools × tenant-max-pool-size` (com os padrões e `max-pool-size: 10`, 110). Dimensione para caber no `max_connections` do Postgres.
+    *   Para abrir o pool de um tenant novo com o teto cheio, a lib fecha o pool ocioso usado há mais tempo. Se todos estiverem em uso, a requisição falha com `TenantCapacityExceededException`, em vez de estourar o banco. Pelo repositório, ela chega como causa de uma `DataAccessResourceFailureException` do Spring (o mesmo vale para `InvalidTenantException`).
+    *   Pool sem uso há `idle-timeout` é fechado pela própria lib. Não depende de `@EnableScheduling` na aplicação.
+    *   Pool em uso nunca é fechado. Conexão só abre quando pedida.
+
+### Transações
+
+*   **R2DBC**: a lib registra dois gerenciadores. `tenantTransactionManager` (também `transactionManager`, o `@Primary`) cobre os repositórios `tenant`: `@Transactional` sem nome usa este. `mainTransactionManager` cobre os `main`: `@Transactional("mainTransactionManager")`. Uma transação não junta o banco global e o do tenant.
+*   **Mongo** (exige replica set): registre o gerenciador na aplicação, `ReactiveMongoTransactionManager(tenantAwareReactiveMongoFactory)` para o banco do tenant ou `ReactiveMongoTransactionManager(tenantAwareReactiveMongoFactory.globalDatabaseFactory)` para o global.
+
+### Diagnóstico
+
+`GET /mtm/diagnostics/status` lista os tenants em uso. Fica **desligado** por padrão; ligue com `mtm.diagnostics.enabled: true` e proteja a rota, porque ela expõe os ids dos tenants.
 
 ## 🛠️ Como Usar
 
@@ -82,7 +116,7 @@ A biblioteca utiliza o `Reactor Context` para propagar o ID do tenant através d
 Para definir o tenant atual (ex: em um filtro de segurança ou interceptor):
 
 ```kotlin
-import io.iggdrasil.mtm.tenant.TenantContext
+import com.gcsoftware.mtm.tenant.TenantContext
 
 // ... dentro de um fluxo reativo
 chain.filter(exchange)
@@ -135,4 +169,4 @@ O núcleo do funcionamento reside no `TenantAwareConnectionFactory`. Ele interce
 4.  Os pools são cacheados e descartados após um período de inatividade para economizar recursos.
 
 ---
-**Desenvolvido por Iggdrasil IO**
+**Desenvolvido por GC Software**
